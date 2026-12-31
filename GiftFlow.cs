@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace 青阳AI;
 
 // ============================================================================
-// 程序员节 · 5亿字元礼（2026-11-18 接入）
+// 节日贺礼（2026-11-18 接入程序员节；2026-12-31 起通用化，单位 token）
 //
 // 后端：LoginVault 同一台服务器，端点都在 /logicrecords/api/v1/gift/ 下。
 //   GET  /gift/info                       活动信息（名称/额度/是否开放 open）
@@ -13,6 +13,8 @@ namespace 青阳AI;
 //
 // 复用 AccountFlow.RequestAsync：同一套 HTTPS→HTTP→HTTP:5668 静默降级 + X-API-Key 令牌。
 // 身份按设备指纹（AppSettings.DeviceFingerprint）区分，每人一份。
+// 客户端不写死活动：gift_key / 名称 / 额度 / 开放窗口全部由服务端配置，
+// 换活动（程序员节 5亿 → 新年贺礼 888万 → …）只需改服务端，App 零改动。
 //
 // 启动弹窗：由 ChatPage.OnAppearing 调用 TryShowOnLaunchAsync —— 后台静默查
 //   gift/info.open（服务端按北京时间判断，10/24 当天才 true）+ gift/status，
@@ -24,7 +26,7 @@ internal static class GiftFlow
 {
     private const string PrefPromptDate = "GiftPromptDate";   // 上次提示日期（yyyy-MM-dd，服务器日期）
 
-    /// <summary>活动信息。open 由服务端按北京时间判断，当天 10/24 才为 true。</summary>
+    /// <summary>活动信息。open 由服务端按北京时间判断（活动当天才为 true）。</summary>
     internal sealed class GiftInfo
     {
         public string Name { get; set; } = "";
@@ -144,6 +146,15 @@ internal static class GiftFlow
         catch { return null; }
     }
 
+    /// <summary>数字友好显示：8,880,000 → 888万；500,000,000 → 5亿；其余带千分位。</summary>
+    private static string FormatAmount(long n) => n switch
+    {
+        >= 100_000_000 when n % 100_000_000 == 0 => (n / 100_000_000) + "亿",
+        >= 10_000 when n % 10_000 == 0 => (n / 10_000) + "万",
+        > 0 => n.ToString("N0"),
+        _ => "惊喜",
+    };
+
     /// <summary>
     /// 启动时调用：后台静默判断今天是否开放且未领，符合条件才弹窗一次。
     /// 非活动日、网络失败、已提示过 → 全部静默返回。
@@ -171,13 +182,14 @@ internal static class GiftFlow
             Preferences.Default.Set(PrefPromptDate, date);
 
             // 5) 弹窗询问是否领取（切回主线程）
-            var amountText = info.Amount > 0 ? info.Amount.ToString("N0") : "5亿";
+            var amountText = FormatAmount(info.Amount);
+            var validity = info.ValidForever ? "（永久有效）" : "";
             var title = string.IsNullOrEmpty(info.Name) ? "活动上线" : info.Name;
             bool go = false;
             await host.Dispatcher.DispatchAsync(async () =>
             {
                 go = await host.DisplayAlertAsync(title,
-                    $"今天可领取 {amountText} 字元（永久有效）。\n{info.Window}\n\n现在领取吗？",
+                    $"今天可领取 {amountText} token{validity}。\n{info.Window}\n\n现在领取吗？",
                     "领取", "稍后");
             });
             if (!go) return;
@@ -190,7 +202,7 @@ internal static class GiftFlow
                     await host.DisplayAlertAsync("领取失败", "服务暂时不可用，请稍后再试。", "好");
                 else
                     await host.DisplayAlertAsync("领取成功",
-                        $"已领取 {amountText} 字元。\n凭证：{token}\n（永久有效，可在服务端查询）", "好");
+                        $"已领取 {amountText} token。\n凭证：{token}\n（可在服务端查询）", "好");
             });
         }
         catch { /* 活动检查绝不干扰正常使用：任何异常都静默 */ }
